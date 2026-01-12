@@ -1,0 +1,57 @@
+{
+    "actorSpecification": 1,
+    "name": "indeed-scraper",
+    "title": "Indeed Job Scraper",
+    "description": "Scraper Indeed avec anti-détection avancé pour extraire des offres d'emploi",
+    "version": "1.1",
+    "meta": {
+        "templateId": "python-playwright"
+    },
+    "input": "./input_schema.json",
+    "dockerfile": "./Dockerfile",
+    "storages": {
+        "dataset": {
+            "actorSpecification": 1,
+            "title": "Indeed Jobs",
+            "views": {
+                "overview": {
+                    "title": "Overview",
+                    "transformation": {
+                        "fields": [
+                            "title",
+                            "company",
+                            "location",
+                            "salary",
+                            "url"
+                        ]
+                    },
+                    "display": {
+                        "component": "table",
+                        "properties": {
+                            "title": {
+                                "label": "Titre du poste",
+                                "format": "text"
+                            },
+                            "company": {
+                                "label": "Entreprise",
+                                "format": "text"
+                            },
+                            "location": {
+                                "label": "Localisation",
+                                "format": "text"
+                            },
+                            "salary": {
+                                "label": "Salaire",
+                                "format": "text"
+                            },
+                            "url": {
+                                "label": "URL",
+                                "format": "link"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
