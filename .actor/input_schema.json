@@ -1,0 +1,31 @@
+{
+    "title": "Indeed Scraper Input",
+    "type": "object",
+    "schemaVersion": 1,
+    "properties": {
+        "query": {
+            "title": "Recherche",
+            "type": "string",
+            "description": "Mots-clés pour la recherche d'emploi (ex: 'Comptable', 'Développeur Python')",
+            "default": "Comptable",
+            "editor": "textfield"
+        },
+        "location": {
+            "title": "Localisation",
+            "type": "string",
+            "description": "Ville ou région (ex: 'Toulouse', 'Paris', 'Lyon')",
+            "default": "Toulouse",
+            "editor": "textfield"
+        },
+        "limit": {
+            "title": "Nombre de jobs",
+            "type": "integer",
+            "description": "Nombre maximum d'offres à extraire",
+            "default": 100,
+            "minimum": 1,
+            "maximum": 500,
+            "editor": "number"
+        }
+    },
+    "required": ["query", "location", "limit"]
+}
