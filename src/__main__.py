@@ -23,9 +23,9 @@ VIEWPORT_LIST = [
     {"width": 1920, "height": 1080},
 ]
 
-# Timeouts réduits pour être plus rapide
-GOTO_TIMEOUT = 45000
-SEL_TIMEOUT = 20000
+# Timeouts optimisés
+GOTO_TIMEOUT = 50000  # 50s pour networkidle
+SEL_TIMEOUT = 25000   # 25s pour sélecteurs
 
 BASE = "https://fr.indeed.com"
 RESULTS_PER_PAGE = 15
@@ -159,7 +159,9 @@ async def fetch_page_direct(query: str, location: str, offset: int, page_num: in
         Actor.log.info(f"[PAGE {page_num}] 🔍 Direct search offset={offset}")
 
         try:
-            resp = await page.goto(search_url, wait_until="domcontentloaded", timeout=GOTO_TIMEOUT)
+            # Pour les pages avec offset, attendre networkidle (JS asynchrone)
+            wait_mode = "networkidle" if offset > 0 else "domcontentloaded"
+            resp = await page.goto(search_url, wait_until=wait_mode, timeout=GOTO_TIMEOUT)
             status = resp.status if resp else None
 
             if not status:
@@ -173,14 +175,15 @@ async def fetch_page_direct(query: str, location: str, offset: int, page_num: in
                 Actor.log.warning(f"[PAGE {page_num}] ❌ Status {status}")
                 raise Exception(f"Status {status}")
 
-            Actor.log.info(f"[PAGE {page_num}] ✓ Status {status}")
+            Actor.log.info(f"[PAGE {page_num}] ✓ Status {status} (wait={wait_mode})")
 
         except Exception as e:
             Actor.log.warning(f"[PAGE {page_num}] ❌ Erreur navigation: {str(e)[:60]}")
             raise
 
-        # Attendre un peu
-        await asyncio.sleep(random.uniform(1.0, 2.0))
+        # Attendre plus longtemps pour les pages offset (lazy loading)
+        wait_time = random.uniform(2.0, 3.5) if offset > 0 else random.uniform(1.0, 2.0)
+        await asyncio.sleep(wait_time)
 
         # Vérifier si challenge
         title = await page.title()
@@ -208,17 +211,38 @@ async def fetch_page_direct(query: str, location: str, offset: int, page_num: in
         except:
             pass
 
-        # Attendre les jobs
-        try:
-            await page.wait_for_selector("div.cardOutline.tapItem", timeout=SEL_TIMEOUT)
-        except PwTimeout:
+        # Attendre les jobs avec plusieurs sélecteurs possibles
+        job_found = False
+        selectors = [
+            "div.cardOutline.tapItem",           # Sélecteur principal
+            "div.job_seen_beacon",               # Alternatif 1
+            "a.jcs-JobTitle",                    # Alternatif 2
+            "[data-testid='job-card']",          # Alternatif 3
+        ]
+
+        for selector in selectors:
+            try:
+                await page.wait_for_selector(selector, timeout=8000)
+                Actor.log.info(f"[PAGE {page_num}] ✓ Jobs trouvés (selector: {selector})")
+                job_found = True
+                break
+            except PwTimeout:
+                continue
+
+        if not job_found:
+            # Dernière chance : vérifier si HTML contient des jobs
             content = await page.content()
+
             if "aucun résultat" in content.lower() or "no results" in content.lower():
                 Actor.log.info(f"[PAGE {page_num}] 📭 Fin des résultats")
                 return None
 
-            Actor.log.warning(f"[PAGE {page_num}] ⚠️ Timeout jobs")
-            raise Exception("Timeout jobs")
+            # Vérifier si il y a au moins "job" dans le contenu
+            if "jobTitle" in content or "job_seen_beacon" in content:
+                Actor.log.warning(f"[PAGE {page_num}] ⚠️ Jobs présents mais sélecteurs échoués, tentative extraction...")
+            else:
+                Actor.log.warning(f"[PAGE {page_num}] ❌ Pas de jobs détectés")
+                raise Exception("Pas de jobs")
 
         # Capturer HTML
         html_content = await page.content()
@@ -293,23 +317,35 @@ async def parse_html_locally(html_pages: List[str], limit_jobs: int) -> List[Dic
             page = await context.new_page()
             await page.set_content(html_doc, wait_until="domcontentloaded")
 
+            # Essayer plusieurs sélecteurs pour extraire les jobs
             cards = await page.evaluate(f"""
-            () => Array.from(document.querySelectorAll("div.cardOutline.tapItem"))
-              .slice(0, {RESULTS_PER_PAGE})
-              .map(card => {{
-                const titleEl = card.querySelector("h2.jobTitle span");
-                const companyEl = card.querySelector("span[data-testid='company-name']");
-                const locEl = card.querySelector("div[data-testid='text-location']");
-                const salaryEl = card.querySelector("li.salary-snippet-container div");
-                const linkEl = card.querySelector("h2.jobTitle a");
-                return {{
-                    title: titleEl ? titleEl.textContent.trim() : null,
-                    company: companyEl ? companyEl.textContent.trim() : null,
-                    location: locEl ? locEl.textContent.trim() : null,
-                    salary: salaryEl ? salaryEl.textContent.trim() : null,
-                    url: linkEl ? linkEl.getAttribute('href') : null
-                }};
-              }})
+            () => {{
+                // Essayer le sélecteur principal
+                let elements = Array.from(document.querySelectorAll("div.cardOutline.tapItem"));
+
+                // Si vide, essayer sélecteurs alternatifs
+                if (elements.length === 0) {{
+                    elements = Array.from(document.querySelectorAll("div.job_seen_beacon"));
+                }}
+                if (elements.length === 0) {{
+                    elements = Array.from(document.querySelectorAll("[data-testid='job-card']"));
+                }}
+
+                return elements.slice(0, {RESULTS_PER_PAGE}).map(card => {{
+                    const titleEl = card.querySelector("h2.jobTitle span, a.jcs-JobTitle span, h2 a span");
+                    const companyEl = card.querySelector("span[data-testid='company-name'], .companyName");
+                    const locEl = card.querySelector("div[data-testid='text-location'], .companyLocation");
+                    const salaryEl = card.querySelector("li.salary-snippet-container div, .salary-snippet");
+                    const linkEl = card.querySelector("h2.jobTitle a, a.jcs-JobTitle");
+                    return {{
+                        title: titleEl ? titleEl.textContent.trim() : null,
+                        company: companyEl ? companyEl.textContent.trim() : null,
+                        location: locEl ? locEl.textContent.trim() : null,
+                        salary: salaryEl ? salaryEl.textContent.trim() : null,
+                        url: linkEl ? linkEl.getAttribute('href') : null
+                    }};
+                }});
+            }}
             """)
 
             page_jobs = 0
